@@ -8,6 +8,10 @@ on:
         type: string
         required: false
       tweak_url:
+        # Optional Cercube source: https://apt.cercube.com/download/rootful/latest
+        # Paste this URL into tweak_url when injecting Cercube. If the endpoint
+        # changes, replace the URL here and in README.md's Cercube instructions.
+        # Keep this input without a default so other tweaks remain opt-in.
         description: 'Direct deb URL; overrides tweak_path (blank uses repo file)'
         type: string
         required: false

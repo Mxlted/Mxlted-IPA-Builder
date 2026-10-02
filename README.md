@@ -16,6 +16,14 @@ The goal is **verified injection**, independently of whether the tweak works wit
 
 There is **no automatically selected tweak**. The original `com.cercube.ios_6.3.0_iphoneos-arm.deb` is an optional local example and is not committed. To use it through a repository path, upload the deb first and enter its filename in `tweak_path`; alternatively supply its download URL. The general builder tests do not require it.
 
+**For Cercube**, set `tweak_url` to [the rootful latest download](https://apt.cercube.com/download/rootful/latest):
+
+```text
+https://apt.cercube.com/download/rootful/latest
+```
+
+If the download endpoint changes, replace this URL here and in the comment above `tweak_url` in `.github/workflows/build-ipa.yml`, then use the replacement URL for future runs. This is a rolling `latest` link, so do not use the old local 6.3.0 package's SHA-256 unless it matches the downloaded file. Leave `tweak_sha256` blank or supply the expected hash of the current download. The build report records the actual downloaded hash.
+
 For a private IPA link, create an Actions repository secret named **`IPA_URL`** and leave `ipa_url` blank. Workflow input fields are not secrets. URLs are masked in build output and omitted from reports, but values entered as workflow inputs still exist in GitHub's workflow event. Links must return files, not HTML or a login screen. Apple credentials and signing certificates stay in SignTools.
 
 ## What counts as success?

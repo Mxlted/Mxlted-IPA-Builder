@@ -1,0 +1,11 @@
+.research/
+.build/
+dist/
+__pycache__/
+*.pyc
+.venv/
+.ruff_cache/
+*.ipa
+*.p12
+*.mobileprovision
+.DS_Store

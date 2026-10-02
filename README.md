@@ -24,3 +24,5 @@ Inject a DEB tweak into a decrypted IPA using GitHub Actions.
 | **Output IPA filename** | Optional name, with or without `.ipa`. Blank uses `Injected-unsigned.ipa`. |
 
 Powered by [Cyan](https://github.com/asdfzxcvbn/pyzule-rw), pinned in `requirements-build.txt`.
+
+Licensed under [MIT](LICENSE). Third-party dependencies and supplied apps or tweaks retain their own licenses.

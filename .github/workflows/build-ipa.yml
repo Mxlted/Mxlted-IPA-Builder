@@ -16,6 +16,10 @@ on:
         description: 'Use latest Cercube (ignores the DEB link above)'
         type: boolean
         default: false
+      ipa_name:
+        description: 'Output IPA filename (optional; default: Injected-unsigned.ipa)'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -36,17 +40,19 @@ jobs:
           python -m pip install --disable-pip-version-check -r requirements-build.txt
           cyan --version
       - name: Download, inject, and validate
+        id: inject
         env:
           IPA_URL: ${{ inputs.ipa_url }}
           TWEAK_URL: ${{ inputs.deb_url }}
           USE_LATEST_CERCUBE: ${{ inputs.use_latest_cercube }}
+          IPA_NAME: ${{ inputs.ipa_name }}
         run: python scripts/build_ipa.py
       - name: Upload IPA for SignTools
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: SignTools-IPA-${{ github.run_number }}
           path: |
-            dist/Injected-unsigned.ipa
+            ${{ steps.inject.outputs.ipa_path }}
             dist/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0

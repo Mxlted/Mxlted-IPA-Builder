@@ -68,6 +68,7 @@ def main():
                     z.write(p, p.relative_to(root / "fixture").as_posix())
         env = {"IPA_URL": "https://fixture.invalid/input.ipa",
                "TWEAK_URL": "https://fixture.invalid/tweak.deb", "USE_LATEST_CERCUBE": "false",
+               "IPA_NAME": "Custom Fixture", "GITHUB_OUTPUT": str(root / "step-output"),
                "GITHUB_STEP_SUMMARY": ""}
         def fixture_download(url, dest):
             shutil.copyfile(fixture if url == env["IPA_URL"] else package, dest)
@@ -78,7 +79,10 @@ def main():
         assert set(report["injected_load_commands"]) == {"@rpath/Example.dylib", "@rpath/Helper.framework/Helper"}
         assert report["verified_resource_files"] == 2
         assert report["status"].startswith("injection-verified")
-        with zipfile.ZipFile(root / "dist" / "Injected-unsigned.ipa") as z:
+        assert report["output"]["name"] == "Custom Fixture.ipa"
+        assert (root / "step-output").read_text().strip() == "ipa_path=dist/Custom Fixture.ipa"
+        assert (root / "dist" / "SHA256SUMS.txt").read_text().strip().endswith("  Custom Fixture.ipa")
+        with zipfile.ZipFile(root / "dist" / "Custom Fixture.ipa") as z:
             assert z.read("Payload/Fixture.app/Example.bundle/resource.txt") == b"smoke test resource"
             assert z.read("Payload/Fixture.app/PlugIns/Example.appex/Fixture") == (extension / "Fixture").read_bytes()
         print(json.dumps({"result": "native packaging smoke test passed", "resources": report["verified_resource_files"]}))

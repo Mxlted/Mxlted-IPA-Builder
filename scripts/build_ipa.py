@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,13 @@ ROOT = Path(__file__).resolve().parents[1]
 # replace this URL and update the Cercube source link in README.md.
 CERCUBE_LATEST_URL = "https://apt.cercube.com/download/rootful/latest"
 MAX_DOWNLOAD = 2 * 1024**3
+
+
+def output_name():
+    name = os.getenv("IPA_NAME", "").strip() or "Injected-unsigned.ipa"
+    if not re.fullmatch(r"[\w][\w .()-]{0,119}", name):
+        raise ValueError("IPA name must start with a letter, number, or underscore and contain only letters, numbers, spaces, dots, underscores, hyphens, or parentheses (maximum 120 characters)")
+    return name if name.lower().endswith(".ipa") else name + ".ipa"
 
 
 def selected_tweak_source():
@@ -291,7 +299,7 @@ def build(work, report):
             shutil.rmtree(path)
     print("Checking retained binaries and packaging the IPA...", flush=True)
     report["binaries"] = inventory_report(result_app, report)
-    output = ROOT / "dist" / "Injected-unsigned.ipa"
+    output = ROOT / "dist" / output_name()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for file in sorted(result_app.rglob("*")):
             if file.is_file():
@@ -314,7 +322,7 @@ def save_report(report):
     lines = ["# IPA build report", "", "Status: " + report["status"], "",
              "Compatibility warnings: " + str(len(report.get("compatibility_warnings", []))), "",
              "See build-report.json for app/package versions, hashes, library inventory, and any error.", "",
-             "This is a pre-signing build. Upload Injected-unsigned.ipa to SignTools and sign all nested code.",
+             "This is a pre-signing build. Upload the generated IPA to SignTools and sign all nested code.",
              "Static checks do not prove launch, hooks, authentication, or runtime resource lookup."]
     text = "\n".join(lines) + "\n"
     if os.getenv("GITHUB_STEP_SUMMARY"):
@@ -325,22 +333,29 @@ def save_report(report):
 def main():
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    # Avoid mistaking a previous local run's IPA for a failed run's output.
-    for name in ("Injected-unsigned.ipa", "SHA256SUMS.txt"):
-        (dist / name).unlink(missing_ok=True)
+    output = None
+    (dist / "SHA256SUMS.txt").unlink(missing_ok=True)
     report = {"status": "failed", "inputs": [],
               "packages": [], "limitations": [
                   "No device launch/signing test is performed by this job.",
                   "Dependencies, OS compatibility, runtime hooks and resource lookup are not proven.",
                   "Jailbreak-only code and app-version incompatibilities require tweak-specific fixes."]}
     try:
+        output = dist / output_name()
+        # Avoid mistaking a previous local run's IPA for a failed run's output.
+        output.unlink(missing_ok=True)
         if sys.platform != "darwin":
             raise ValueError("Building requires macOS; run the GitHub workflow. Unit tests also run on Windows/Linux.")
         with tempfile.TemporaryDirectory(prefix="ipa-builder-") as folder:
             build(Path(folder), report)
+        if os.getenv("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                f.write(f"ipa_path=dist/{output.name}\n")
     except Exception as exc:
+        report["status"] = "failed"
         report["error"] = str(exc)
-        (dist / "Injected-unsigned.ipa").unlink(missing_ok=True)
+        if output is not None:
+            output.unlink(missing_ok=True)
         (dist / "SHA256SUMS.txt").unlink(missing_ok=True)
         print("Build failed: " + str(exc), file=sys.stderr)
         return 1

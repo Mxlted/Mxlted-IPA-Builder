@@ -5,8 +5,9 @@ Inject a DEB tweak into a decrypted IPA, then sign and install it with your exis
 1. Open **[Actions → Build injected IPA](https://github.com/Mxlted/Mxlted-IPA-Builder/actions/workflows/build-ipa.yml)** and click **Run workflow**.
 2. Paste your **IPA download link** and **DEB download link**. Use direct HTTPS links that download files without a login.
 3. Optionally check **Use latest Cercube**. This overrides the DEB link and uses [Cercube's latest download](https://apt.cercube.com/download/rootful/latest).
-4. Run the workflow. When it finishes, download **SignTools-IPA-…** under **Artifacts**.
-5. Extract that ZIP and upload **Injected-unsigned.ipa** to SignTools for signing and installation.
+4. Optionally enter an **Output IPA filename** (with or without `.ipa`). Leave it blank to use **Injected-unsigned.ipa**.
+5. Run the workflow. When it finishes, download **SignTools-IPA-…** under **Artifacts**.
+6. Extract that ZIP and upload the IPA to SignTools for signing and installation.
 
 A successful build means the libraries and supported resources were injected and verified. It does **not** guarantee that the tweak works with your selected app. No Apple credentials or signing certificates are needed here.
 

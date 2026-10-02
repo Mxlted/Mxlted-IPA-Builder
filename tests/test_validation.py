@@ -174,6 +174,15 @@ class ArchiveTests(unittest.TestCase):
 
 
 class InputAndPackageTests(unittest.TestCase):
+    def test_output_name_defaults_and_rejects_paths(self):
+        for value, expected in (("", "Injected-unsigned.ipa"), ("  ", "Injected-unsigned.ipa"),
+                                ("My App", "My App.ipa"), ("Custom.ipa", "Custom.ipa")):
+            with self.subTest(value=value), patch.dict(os.environ, {"IPA_NAME": value}):
+                self.assertEqual(build_ipa.output_name(), expected)
+        for value in ("../outside", "dir/file", "dir\\file", "name\nother", "*.ipa", "x" * 121):
+            with self.subTest(value=value), patch.dict(os.environ, {"IPA_NAME": value}), self.assertRaises(ValueError):
+                build_ipa.output_name()
+
     def test_deb_needs_a_library_but_filter_problems_are_warnings(self):
         for library in (False, True):
             with self.subTest(library=library), tempfile.TemporaryDirectory() as td:

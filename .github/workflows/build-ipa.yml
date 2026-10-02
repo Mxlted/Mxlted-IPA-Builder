@@ -47,10 +47,10 @@ jobs:
           USE_LATEST_CERCUBE: ${{ inputs.use_latest_cercube }}
           IPA_NAME: ${{ inputs.ipa_name }}
         run: python scripts/build_ipa.py
-      - name: Upload IPA for SignTools
+      - name: Upload IPA for signing
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: SignTools-IPA-${{ github.run_number }}
+          name: Injected-IPA-${{ github.run_number }}
           path: |
             ${{ steps.inject.outputs.ipa_path }}
             dist/SHA256SUMS.txt

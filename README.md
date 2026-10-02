@@ -1,18 +1,70 @@
 # Mxlted IPA Builder
 
-Inject a DEB tweak into a decrypted IPA, then sign and install it with your existing SignTools service.
+### Build a tweaked IPA from two download links.
 
-1. Open **[Actions → Build injected IPA](https://github.com/Mxlted/Mxlted-IPA-Builder/actions/workflows/build-ipa.yml)** and click **Run workflow**.
-2. Paste your **IPA download link** and **DEB download link**. Use direct HTTPS links that download files without a login.
-3. Optionally check **Use latest Cercube**. This overrides the DEB link and uses [Cercube's latest download](https://apt.cercube.com/download/rootful/latest).
-4. Optionally enter an **Output IPA filename** (with or without `.ipa`). Leave it blank to use **Injected-unsigned.ipa**.
-5. Run the workflow. When it finishes, download **SignTools-IPA-…** under **Artifacts**.
-6. Extract that ZIP and upload the IPA to SignTools for signing and installation.
+A general-purpose builder that injects a DEB tweak into a decrypted iOS app. Run it through GitHub Actions, download your IPA, and sign it with your preferred app, desktop tool, or online service.
 
-A successful build means the libraries and supported resources were injected and verified. It does **not** guarantee that the tweak works with your selected app. No Apple credentials or signing certificates are needed here.
+**No local build setup · Optional Cercube shortcut · Custom output filename**
 
-The builder preserves app identity, architecture slices, and extensions. It injects `.dylib` and `.framework` libraries into `Frameworks`, and `.bundle` resources into the app root. Other DEB files are skipped and listed in the report; package scripts and system services are never installed or run. Archive links, unsafe paths, and malformed inputs are rejected.
+## What you can do
 
-For failures or compatibility warnings, open the run's logs and **Build-report-…** artifact. The report includes input/output hashes, skipped files, and binary metadata. Dependency resolution, OS support, signing, and device behavior require separate testing.
+- **Bring your own app and tweak.** Supply direct download links to a decrypted IPA and a DEB package.
+- **Build in your browser.** GitHub Actions handles downloading, injection, and packaging on a macOS runner.
+- **Use the latest Cercube in one click.** An optional checkbox fills in the tweak source for you.
+- **Choose your download filename.** Give the output IPA a name, or keep the default.
+- **Keep your app's identity and components.** The builder preserves its identifiers, version, architecture slices, and extensions.
+- **Review the result.** Each build verifies injection and provides a checksum and diagnostic report.
 
-For maintainers: the Cercube endpoint is marked near the top of `scripts/build_ipa.py`; replace it there and update the link above if it moves. Cyan is pinned in `requirements-build.txt`. Run `python -m unittest discover -s tests -v` for regression tests. **Validate builder** also runs `python tests/smoke_macos.py` with the pinned injector on macOS. Third-party components retain their own licenses.
+## Before you start
+
+You need a copy of this repository with GitHub Actions enabled, plus:
+
+- A **decrypted IPA**: the iOS app you want to modify. An encrypted App Store download cannot be used directly.
+- A **DEB package**: the tweak you want to inject, unless you use the Cercube option.
+- **Direct HTTPS download links** for those files. Each link must return the file itself without a login or download-page interaction.
+
+You will also need a signing tool or service to sign and install the finished IPA. The builder does not need your Apple account, signing certificates, or provisioning profiles.
+
+## Build your IPA
+
+1. In your copy of the repository, open **Actions → Build injected IPA → Run workflow**.
+2. Fill in the options below, then click **Run workflow**.
+3. Open the completed run and download **Injected-IPA-…** from **Artifacts**.
+4. Extract the downloaded ZIP. Your IPA and `SHA256SUMS.txt` are inside.
+5. Import the IPA into your preferred signing tool or service, then follow its signing and installation instructions.
+
+| Option | What to enter |
+| --- | --- |
+| **IPA download link** | A direct HTTPS link to your decrypted app. |
+| **DEB download link** | A direct HTTPS link to your tweak package. |
+| **Use latest Cercube** | Optional. Downloads from [Cercube's latest endpoint](https://apt.cercube.com/download/rootful/latest) and overrides the DEB link. |
+| **Output IPA filename** | Optional. Enter a name with or without `.ipa`. Blank uses `Injected-unsigned.ipa`. This names the file, not the installed app. |
+
+## What a successful build means
+
+The tweak libraries and supported resources were injected and verified, and the IPA is ready for signing. **Successful injection does not guarantee that a tweak works with your chosen app or iOS version.**
+
+The builder supports `.dylib` libraries, `.framework` libraries, and `.bundle` resources inside DEB packages. Other files are skipped and listed in the report. Package installation scripts and jailbreak system services are not run.
+
+The output still needs to be signed. Choose a signing tool that can sign the app and its nested libraries, frameworks, and extensions.
+
+## Need help with a build?
+
+- **The run failed:** open the failed step for the error. Check that your links are direct and still valid, and that the IPA is decrypted.
+- **The run has warnings:** download **Build-report-…** for details, including skipped files and binary information. Compatibility warnings can accompany a successfully injected IPA.
+- **The app will not install or the tweak does not work:** check your signing setup and the tweak's app/iOS requirements. Injection, signing, and runtime compatibility are separate steps.
+
+Build artifacts are retained for **7 days**, so download your result before they expire.
+
+## Built with
+
+Injection uses [Cyan](https://github.com/asdfzxcvbn/pyzule-rw), pinned to a specific revision for repeatable builds. Archive safety checks and output verification wrap the injection process. Third-party components retain their own licenses.
+
+<details>
+<summary>Development and validation</summary>
+
+Run `python -m unittest discover -s tests -v` for regression tests. The **Validate builder** workflow also runs a native macOS smoke test with the pinned injector; it does not test signing or device behavior.
+
+The injector pin is in `requirements-build.txt`. If Cercube's download endpoint changes, replace `CERCUBE_LATEST_URL` near the top of `scripts/build_ipa.py` and update the link above.
+
+</details>

@@ -289,8 +289,8 @@ def build(work, report):
     report["injected_load_commands"] = injected
     report["verified_resource_files"] = len(resource_hashes)
 
-    # Preserve existing entitlement blobs for SignTools to inspect/reconcile.
-    # Existing signatures become invalid after patching; SignTools must re-sign
+    # Preserve existing entitlement blobs for the signing tool to inspect/reconcile.
+    # Existing signatures become invalid after patching; the signing tool must re-sign
     # every image. Embedded profiles are intentionally not carried forward.
     for path in list(result_app.rglob("embedded.mobileprovision")) + list(result_app.rglob("cyan.entitlements")):
         path.unlink()
@@ -322,7 +322,7 @@ def save_report(report):
     lines = ["# IPA build report", "", "Status: " + report["status"], "",
              "Compatibility warnings: " + str(len(report.get("compatibility_warnings", []))), "",
              "See build-report.json for app/package versions, hashes, library inventory, and any error.", "",
-             "This is a pre-signing build. Upload the generated IPA to SignTools and sign all nested code.",
+             "This is a pre-signing build. Use your preferred signing tool to sign the IPA and all nested code.",
              "Static checks do not prove launch, hooks, authentication, or runtime resource lookup."]
     text = "\n".join(lines) + "\n"
     if os.getenv("GITHUB_STEP_SUMMARY"):
@@ -361,7 +361,7 @@ def main():
         return 1
     finally:
         save_report(report)
-    print("Injection verified. Review compatibility warnings, then sign and test with SignTools.")
+    print("Injection verified. Review compatibility warnings, then sign and test the IPA.")
     return 0
 
 

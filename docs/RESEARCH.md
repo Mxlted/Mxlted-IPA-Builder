@@ -1,8 +1,8 @@
 # Injection and signing research
 
-Researched October 1, 2026. Primary sources and the exact supplied package were used. No supported YouTube version for this exact Cercube 6.3.0 build was established, and no such version is assumed by the workflow.
+Researched October 1, 2026 using primary sources. The optional Cercube checkbox downloads whatever the author's latest endpoint serves at build time. The builder makes no fixed Cercube or YouTube version assumption.
 
-Scope clarification: this is now a general injector. Injection verification is mandatory; runtime compatibility findings are report-only by default, with an optional strict mode. Cercube is solely an optional example. The README describes the current defaults.
+This is a general injector. Injection verification is mandatory; runtime compatibility findings are report-only by default. The user-facing form asks only for an IPA link, a DEB link, and whether to use latest Cercube. Advanced script settings are documented separately.
 
 ## Choice of injection engine
 
@@ -18,13 +18,13 @@ The [ElleKit project](https://github.com/tealbathingsuit/ellekit) provides Objec
 
 That framework is only useful when the tweak needs the supported APIs. Arbitrary memory patching, privileged services, private filesystem locations, and incompatible app hooks can still fail in a signed app sandbox. A framework name being present is not evidence that a tweak's behavior is compatible with ordinary signing.
 
-## Cercube findings
+## Cercube source
 
-The [author's site](https://cercube.com/) explicitly recommends obtaining the deb and injecting it, and provides sideloading-related sources. The supplied package has an ordinary arm64 slice, an iOS-device build command with minimum version 15.0, an app filter for `com.google.ios.youtube`, one dylib, and one resource bundle. Its static linked dependencies are Apple libraries/frameworks. See [cercube-package.json](cercube-package.json).
+The [author's site](https://cercube.com/) describes obtaining the deb and injecting it. The optional checkbox uses [the rootful latest endpoint](https://apt.cercube.com/download/rootful/latest). Its contents can change, so the builder inspects the package it downloads and records that package's actual metadata and hash in the report.
 
-The absolute `/Library/MobileSubstrate/.../Cercube.dylib` string is its **LC_ID_DYLIB install name**, not a missing LC_LOAD_DYLIB dependency. Treating those as identical would incorrectly reject a viable injection. It also has runtime strings referring to keychain classes and `@rpath/libroot.dylib`; the latter is not a load command. Static strings cannot establish whether a path is required, optional, or a jailbreak-only branch. This is one reason device launch remains unverified.
+Mach-O inspection distinguishes **LC_ID_DYLIB install names** from **LC_LOAD_DYLIB dependencies**. An absolute install name alone does not establish a missing runtime dependency. Similarly, static strings do not establish whether a path is required, optional, or used only on jailbroken devices.
 
-The practical inference is that this package has a plausible app-injection layout. It is not proof of compatibility with every YouTube release or signing profile. No binary entitlement bypass, receipt bypass, anti-detection patch, or generic sideload spoofer has been added.
+The source's injection instructions support this general flow, but do not prove compatibility with every app release or signing profile. No generic sideload spoofer is added.
 
 ## SignTools handoff
 

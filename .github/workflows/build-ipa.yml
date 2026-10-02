@@ -4,39 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       ipa_url:
-        description: 'Direct decrypted IPA URL (or leave blank for IPA_URL repository secret)'
+        description: 'IPA download link'
+        type: string
+        required: true
+      deb_url:
+        description: 'DEB download link (leave blank if using latest Cercube)'
         type: string
         required: false
-      tweak_url:
-        # Optional Cercube source: https://apt.cercube.com/download/rootful/latest
-        # Paste this URL into tweak_url when injecting Cercube. If the endpoint
-        # changes, replace the URL here and in README.md's Cercube instructions.
-        # Keep this input without a default so other tweaks remain opt-in.
-        description: 'Direct deb URL; overrides tweak_path (blank uses repo file)'
-        type: string
-        required: false
-      tweak_path:
-        description: 'Repository deb or dylib path; ignored when tweak_url is set'
-        type: string
-      ipa_sha256:
-        description: 'Optional expected SHA-256 of downloaded IPA'
-        type: string
-      tweak_sha256:
-        description: 'Optional expected SHA-256 of primary tweak'
-        type: string
-      expected_app_version:
-        description: 'Optional exact app version supported by your tweak (e.g. YouTube version)'
-        type: string
-      target_ios:
-        description: 'Optional device iOS version for the compatibility report'
-        type: string
-      validation_mode:
-        description: 'Report compatibility warnings, or make them block the build'
-        type: choice
-        options: [report, strict]
-        default: report
-      remove_extensions:
-        description: 'Optional: remove extensions, Watch apps, and App Clips for simpler signing'
+      use_latest_cercube:
+        # The latest Cercube download URL is maintained in scripts/build_ipa.py.
+        description: 'Use latest Cercube (ignores the DEB link above)'
         type: boolean
         default: false
 
@@ -62,15 +39,9 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Download, inject, and validate
         env:
-          IPA_URL: ${{ inputs.ipa_url || secrets.IPA_URL }}
-          TWEAK_URL: ${{ inputs.tweak_url }}
-          TWEAK_PATH: ${{ inputs.tweak_path }}
-          IPA_SHA256: ${{ inputs.ipa_sha256 }}
-          TWEAK_SHA256: ${{ inputs.tweak_sha256 }}
-          EXPECTED_APP_VERSION: ${{ inputs.expected_app_version }}
-          TARGET_IOS: ${{ inputs.target_ios }}
-          REMOVE_EXTENSIONS: ${{ inputs.remove_extensions }}
-          VALIDATION_MODE: ${{ inputs.validation_mode }}
+          IPA_URL: ${{ inputs.ipa_url }}
+          TWEAK_URL: ${{ inputs.deb_url }}
+          USE_LATEST_CERCUBE: ${{ inputs.use_latest_cercube }}
         run: python scripts/build_ipa.py
       - name: Upload IPA for SignTools
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

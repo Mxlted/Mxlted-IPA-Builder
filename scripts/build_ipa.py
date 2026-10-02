@@ -21,7 +21,25 @@ from macho import (MAGICS, InvalidBinary, arm64, audit_dependencies, binaries, i
 
 ROOT = Path(__file__).resolve().parents[1]
 CYAN_COMMIT = "740d3716dcd98c20c000f12cdb88f1f0b2a533a4"
+# Used by the "Use latest Cercube" checkbox. If the download endpoint moves,
+# replace this URL and update the Cercube source link in README.md.
+CERCUBE_LATEST_URL = "https://apt.cercube.com/download/rootful/latest"
 MAX_DOWNLOAD = 2 * 1024**3
+
+
+def selected_tweak_source():
+    use_cercube = os.getenv("USE_LATEST_CERCUBE", "false").lower()
+    if use_cercube not in ("true", "false"):
+        raise ValueError("USE_LATEST_CERCUBE must be true or false")
+    if use_cercube == "true":
+        return CERCUBE_LATEST_URL
+    url = os.getenv("TWEAK_URL", "").strip()
+    if url:
+        return https_url(url)
+    path = os.getenv("TWEAK_PATH", "").strip()
+    if path:
+        return path
+    raise ValueError("Enter a DEB download link or select Use latest Cercube.")
 
 
 def compatibility_issue(report, message):
@@ -218,13 +236,9 @@ def verify_injection(app, expected_loads):
 def build(work, report):
     ipa_source = os.getenv("IPA_URL", "").strip()
     if not ipa_source:
-        raise ValueError("Provide ipa_url or create an IPA_URL repository Actions secret")
+        raise ValueError("Enter an IPA download link.")
     https_url(ipa_source)
-    tweak_source = os.getenv("TWEAK_URL", "").strip() or os.getenv("TWEAK_PATH", "").strip()
-    if not tweak_source:
-        raise ValueError("Provide tweak_url or a repository-relative tweak_path")
-    if os.getenv("TWEAK_URL", "").strip():
-        https_url(tweak_source)
+    tweak_source = selected_tweak_source()
     tweak_hash = os.getenv("TWEAK_SHA256", "").strip()
     target_ios = os.getenv("TARGET_IOS", "").strip()
     if target_ios:

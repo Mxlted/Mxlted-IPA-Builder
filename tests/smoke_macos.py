@@ -45,7 +45,7 @@ def main():
         report = {"inputs": [], "packages": [], "filters": []}
         env = {"IPA_URL": "https://fixture.invalid/input.ipa", "TWEAK_PATH": "Example.deb",
                "TWEAK_URL": "", "TWEAK_SHA256": "", "IPA_SHA256": "", "TARGET_IOS": "",
-               "EXPECTED_APP_VERSION": "1.0", "REMOVE_EXTENSIONS": "false", "VALIDATION_MODE": "report"}
+               "EXPECTED_APP_VERSION": "1.0", "REMOVE_EXTENSIONS": "false", "VALIDATION_MODE": "report", "USE_LATEST_CERCUBE": "false"}
         work = root / "work"
         work.mkdir()
         with patch.object(build_ipa, "ROOT", root), patch.dict(os.environ, env), patch.object(

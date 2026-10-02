@@ -17,10 +17,6 @@ import archives
 import build_ipa
 from macho import ARM64, InvalidBinary, arm64, audit_dependencies, inspect_bytes, inspect_file, version_tuple
 
-EXAMPLE_TWEAK = "com.cercube.ios_6.3.0_iphoneos-arm.deb"
-EXAMPLE_HASH = "d1ea9fd4f889c4f58af2d3731e9c0124320deec2f01532a68ea117bf13efccc1"
-
-
 def make_deb(path, files):
     def tar_bytes(entries):
         stream = io.BytesIO()
@@ -237,19 +233,35 @@ class InputAndPackageTests(unittest.TestCase):
             with patch.object(build_ipa, "ROOT", root), self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
                 build_ipa.acquire("a.deb", "0" * 64, root / "copy.deb", "test", {"inputs": []})
 
-    def test_supplied_cercube_package(self):
-        source = build_ipa.ROOT / EXAMPLE_TWEAK
-        if not source.exists():
-            self.skipTest("Optional Cercube example is absent")
-        self.assertEqual(build_ipa.sha256(source), EXAMPLE_HASH)
+    def test_generic_package_library_resource_and_filter(self):
         with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "generic.deb"
+            make_deb(source, {"Library/Example.dylib": binary(),
+                              "Library/Example.plist": plistlib.dumps({"Filter": {"Bundles": ["org.example.app"]}}),
+                              "Library/Example.bundle/resource.txt": b"resource"})
             report = {"packages": [], "filters": []}
-            assets = build_ipa.package_assets(source, Path(td), {"CFBundleIdentifier": "com.google.ios.youtube"}, "YouTube", report)
-            self.assertEqual({p.name for p in assets}, {"Cercube.dylib", "Cercube.bundle"})
-            info = arm64(inspect_file(next(p for p in assets if p.suffix == ".dylib")), "Cercube")
-            self.assertEqual(info["minimum_os"], "15.0.0")
-            self.assertFalse(any("substrate" in d["path"].lower() for d in info["dependencies"]))
-            self.assertEqual(report["packages"][0]["Version"], "6.3.0")
+            assets = build_ipa.package_assets(source, root / "unpack", {"CFBundleIdentifier": "org.example.app"}, "Example", report)
+            self.assertEqual({p.name for p in assets}, {"Example.dylib", "Example.bundle"})
+            self.assertEqual(report["filters"][0]["filter"]["Bundles"], ["org.example.app"])
+            self.assertEqual(report["packages"][0]["Package"], "org.example.tweak")
+            self.assertEqual(report.get("compatibility_warnings", []), [])
+
+    def test_latest_cercube_checkbox_selects_endpoint(self):
+        with patch.dict(os.environ, {"USE_LATEST_CERCUBE": "true", "TWEAK_URL": "", "TWEAK_PATH": ""}):
+            self.assertEqual(build_ipa.selected_tweak_source(), "https://apt.cercube.com/download/rootful/latest")
+
+    def test_latest_cercube_overrides_custom_link(self):
+        with patch.dict(os.environ, {"USE_LATEST_CERCUBE": "true", "TWEAK_URL": "https://example.com/other.deb"}):
+            self.assertEqual(build_ipa.selected_tweak_source(), build_ipa.CERCUBE_LATEST_URL)
+
+    def test_unchecked_cercube_uses_custom_link(self):
+        with patch.dict(os.environ, {"USE_LATEST_CERCUBE": "false", "TWEAK_URL": "https://example.com/custom.deb"}):
+            self.assertEqual(build_ipa.selected_tweak_source(), "https://example.com/custom.deb")
+
+    def test_invalid_checkbox_value_rejected(self):
+        with patch.dict(os.environ, {"USE_LATEST_CERCUBE": "invalid"}), self.assertRaises(ValueError):
+            build_ipa.selected_tweak_source()
 
     def test_filter_mismatch_blocks_only_strict_mode(self):
         with tempfile.TemporaryDirectory() as td, self.assertRaisesRegex(ValueError, "does not match"):
@@ -298,7 +310,7 @@ class GenericInjectionTests(unittest.TestCase):
         report = {"inputs": [], "packages": [], "filters": []}
         env = {"IPA_URL": "https://fixture.invalid/input.ipa", "TWEAK_PATH": "generic.deb", "TWEAK_URL": "",
                "TWEAK_SHA256": "", "IPA_SHA256": "", "TARGET_IOS": "14.0", "EXPECTED_APP_VERSION": "",
-               "REMOVE_EXTENSIONS": "false", "VALIDATION_MODE": mode}
+               "REMOVE_EXTENSIONS": "false", "VALIDATION_MODE": mode, "USE_LATEST_CERCUBE": "false"}
         with patch.object(build_ipa, "ROOT", root), patch.dict(os.environ, env), patch.object(build_ipa, "command", side_effect=fake_cyan), patch.object(
                 build_ipa, "download", side_effect=lambda url, dest: shutil.copyfile(ipa, dest)), patch.object(build_ipa, "entitlement_snapshot", return_value={}):
             build_ipa.build(root / "work", report)
@@ -330,7 +342,7 @@ class GenericInjectionTests(unittest.TestCase):
             self.run_fixture(Path(td), mode="strict")
 
     def test_no_implicit_cercube_selection(self):
-        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"IPA_URL": "https://fixture.invalid/input.ipa", "TWEAK_PATH": "", "TWEAK_URL": ""}), self.assertRaisesRegex(ValueError, "Provide tweak_url"):
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"IPA_URL": "https://fixture.invalid/input.ipa", "TWEAK_PATH": "", "TWEAK_URL": "", "USE_LATEST_CERCUBE": "false"}), self.assertRaisesRegex(ValueError, "Enter a DEB download link or select Use latest Cercube"):
             build_ipa.build(Path(td), {})
 
 

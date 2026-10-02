@@ -9,13 +9,13 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import archives
 import build_ipa
-from macho import ARM64, InvalidBinary, arm64, audit_dependencies, inspect_bytes, inspect_file, version_tuple
+from macho import ARM64, InvalidBinary, arm64, inspect_bytes
 
 def make_deb(path, files):
     def tar_bytes(entries):
@@ -56,6 +56,19 @@ def binary(*, dependencies=(), rpaths=(), encrypted=False, subtype=0, kind=6, mi
 
 
 class MachOTests(unittest.TestCase):
+    def test_injection_requires_loads_in_every_slice(self):
+        a = binary(kind=2, dependencies=("@rpath/Tweak.dylib",), rpaths=("@executable_path/Frameworks",))
+        b = binary(kind=2, subtype=2, rpaths=("@executable_path/Frameworks",))
+        fat = struct.pack(">II", 0xCAFEBABE, 2)
+        fat += struct.pack(">5I", ARM64, 0, 48, len(a), 0)
+        fat += struct.pack(">5I", ARM64, 2, 48 + len(a), len(b), 0)
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td)
+            (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Main"}))
+            (app / "Main").write_bytes(fat + a + b)
+            with self.assertRaisesRegex(ValueError, "expected load commands"):
+                build_ipa.verify_injection(app, ["@rpath/Tweak.dylib"])
+
     def test_inspects_device_architecture_dependencies_and_minimum(self):
         info = arm64(inspect_bytes(binary(dependencies=("@rpath/A.dylib",))), "test")
         self.assertEqual(info["minimum_os"], "15.0.0")
@@ -85,46 +98,6 @@ class MachOTests(unittest.TestCase):
         with self.assertRaises(InvalidBinary):
             inspect_bytes(raw)
 
-    def test_version_comparison(self):
-        self.assertEqual(version_tuple("15"), version_tuple("15.0.0"))
-        self.assertGreater(version_tuple("18.10"), version_tuple("18.9"))
-        with self.assertRaises(ValueError):
-            version_tuple("15.beta")
-
-    def test_dependency_resolution_and_missing_transitive_library(self):
-        with tempfile.TemporaryDirectory() as td:
-            app = Path(td)
-            main, tweak, dependency = app / "Main", app / "Frameworks" / "Tweak.dylib", app / "Frameworks" / "Helper.dylib"
-            tweak.parent.mkdir()
-            main.write_bytes(binary(kind=2, dependencies=("@rpath/Tweak.dylib",), rpaths=("@executable_path/Frameworks",)))
-            tweak.write_bytes(binary(dependencies=("@loader_path/Helper.dylib",)))
-            dependency.write_bytes(binary(dependencies=("/usr/lib/libSystem.B.dylib",)))
-            inventory = [(p, inspect_file(p)) for p in (main, tweak, dependency)]
-            self.assertEqual(audit_dependencies(app, main, inventory), 3)
-            with self.assertRaisesRegex(InvalidBinary, "unresolved dependency"):
-                audit_dependencies(app, main, inventory[:-1])
-
-    def test_jailbreak_library_is_not_treated_as_system(self):
-        with tempfile.TemporaryDirectory() as td:
-            app = Path(td)
-            main = app / "Main"
-            for path in ("/usr/lib/libsubstrate.dylib", "/usr/lib/librocketbootstrap.dylib", "/var/jb/usr/lib/libroot.dylib"):
-                main.write_bytes(binary(kind=2, dependencies=(path,)))
-                with self.subTest(path=path), self.assertRaisesRegex(InvalidBinary, "unresolved dependency"):
-                    audit_dependencies(app, main, [(main, inspect_file(main))])
-
-    def test_extension_does_not_inherit_main_runpaths(self):
-        with tempfile.TemporaryDirectory() as td:
-            app = Path(td)
-            main, ext, helper = app / "Main", app / "PlugIns" / "X.appex" / "X", app / "Frameworks" / "Helper.dylib"
-            ext.parent.mkdir(parents=True)
-            helper.parent.mkdir()
-            main.write_bytes(binary(kind=2, rpaths=("@executable_path/Frameworks",)))
-            ext.write_bytes(binary(kind=2, dependencies=("@rpath/Helper.dylib",)))
-            helper.write_bytes(binary())
-            with self.assertRaises(InvalidBinary):
-                audit_dependencies(app, main, [(p, inspect_file(p)) for p in (main, ext, helper)])
-
     def test_install_name_is_not_a_dependency(self):
         raw = bytearray(binary())
         cmd = string_command(0xD, "/Library/MobileSubstrate/DynamicLibraries/Test.dylib")
@@ -132,24 +105,6 @@ class MachOTests(unittest.TestCase):
         result = inspect_bytes(bytes(raw) + cmd)[0]
         self.assertEqual(result["dependencies"], [])
         self.assertIn("MobileSubstrate", result["install_name"])
-
-    def test_swift_runtime_resolves_via_system_runpath(self):
-        with tempfile.TemporaryDirectory() as td:
-            app = Path(td)
-            main = app / "Main"
-            main.write_bytes(binary(kind=2, dependencies=("@rpath/libswiftCore.dylib",), rpaths=("/usr/lib/swift",)))
-            self.assertEqual(audit_dependencies(app, main, [(main, inspect_file(main))]), 1)
-
-    def test_missing_weak_tweak_is_not_silently_accepted(self):
-        with tempfile.TemporaryDirectory() as td:
-            app = Path(td)
-            main = app / "Main"
-            raw = bytearray(binary(kind=2))
-            cmd = string_command(0x80000018, "@rpath/Missing.dylib")
-            struct.pack_into("<II", raw, 16, 2, len(raw) - 32 + len(cmd))
-            main.write_bytes(bytes(raw) + cmd)
-            with self.assertRaisesRegex(InvalidBinary, "unresolved dependency"):
-                audit_dependencies(app, main, [(main, inspect_file(main))])
 
 
 class ArchiveTests(unittest.TestCase):
@@ -219,19 +174,67 @@ class ArchiveTests(unittest.TestCase):
 
 
 class InputAndPackageTests(unittest.TestCase):
+    def test_deb_needs_a_library_but_filter_problems_are_warnings(self):
+        for library in (False, True):
+            with self.subTest(library=library), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                files = {"Library/Test.plist": b"invalid plist"}
+                if library:
+                    files["Library/Test.dylib"] = binary()
+                make_deb(root / "input.deb", files)
+                report = {"packages": []}
+                if library:
+                    assets = build_ipa.package_assets(root / "input.deb", root / "unpack", {}, "Main", report)
+                    self.assertEqual(len(assets), 1)
+                    self.assertIn("optional tweak filter", report["compatibility_warnings"][0])
+                else:
+                    with self.assertRaisesRegex(ValueError, "no injectable"):
+                        build_ipa.package_assets(root / "input.deb", root / "unpack", {}, "Main", report)
+
+    def test_input_selection(self):
+        custom = "https://example.com/custom.deb"
+        for checkbox, link, expected in (("true", "", build_ipa.CERCUBE_LATEST_URL),
+                                         ("true", "invalid", build_ipa.CERCUBE_LATEST_URL),
+                                         ("false", custom, custom),
+                                         ("false", "", None), ("invalid", custom, None)):
+            with self.subTest(checkbox=checkbox, link=link), patch.dict(os.environ, {
+                    "USE_LATEST_CERCUBE": checkbox, "TWEAK_URL": link}):
+                if expected:
+                    self.assertEqual(build_ipa.selected_tweak_source(), expected)
+                else:
+                    with self.assertRaises(ValueError):
+                        build_ipa.selected_tweak_source()
+
+    def test_download_errors_are_bounded_and_redacted(self):
+        url = "https://example.com/file?secret=private-token"
+        cases = [(b"ok", "2", 10, None), (b"", "0", 10, "empty"),
+                 (b"short", "9", 10, "incomplete"), (b"large", None, 1, "exceeds")]
+        for payload, length, limit, error in cases:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as td:
+                response = io.BytesIO(payload)
+                response.headers = {"Content-Length": length} if length else {}
+                opener = MagicMock()
+                opener.open.return_value = response
+                dest = Path(td) / "download"
+                with patch.object(build_ipa.urllib.request, "build_opener", return_value=opener), patch.object(build_ipa, "MAX_DOWNLOAD", limit):
+                    if error:
+                        with self.assertRaisesRegex(ValueError, error):
+                            build_ipa.download(url, dest)
+                    else:
+                        build_ipa.download(url, dest)
+                        self.assertEqual(dest.read_bytes(), payload)
+        with tempfile.TemporaryDirectory() as td, patch.object(build_ipa.urllib.request, "build_opener") as factory:
+            factory.return_value.open.side_effect = build_ipa.urllib.error.HTTPError(url, 403, url, {}, None)
+            with self.assertRaisesRegex(ValueError, "HTTP 403") as caught:
+                build_ipa.download(url, Path(td) / "download")
+            self.assertNotIn("private-token", str(caught.exception))
+        with self.assertRaises(ValueError):
+            build_ipa.HTTPSRedirect().redirect_request(None, None, 302, "", {}, "http://example.com/file")
+
     def test_rejects_unsafe_urls_and_paths(self):
         for value in ("http://example.com/a", "file:///etc/passwd", "https://user:pass@example.com/a", "https://example.com/\nx"):
             with self.assertRaises(ValueError):
                 build_ipa.https_url(value)
-        with self.assertRaises(ValueError):
-            build_ipa.repo_file("../outside.deb")
-
-    def test_hash_mismatch_fails(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            (root / "a.deb").write_bytes(b"test")
-            with patch.object(build_ipa, "ROOT", root), self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
-                build_ipa.acquire("a.deb", "0" * 64, root / "copy.deb", "test", {"inputs": []})
 
     def test_generic_package_library_resource_and_filter(self):
         with tempfile.TemporaryDirectory() as td:
@@ -240,40 +243,15 @@ class InputAndPackageTests(unittest.TestCase):
             make_deb(source, {"Library/Example.dylib": binary(),
                               "Library/Example.plist": plistlib.dumps({"Filter": {"Bundles": ["org.example.app"]}}),
                               "Library/Example.bundle/resource.txt": b"resource"})
-            report = {"packages": [], "filters": []}
+            report = {"packages": []}
             assets = build_ipa.package_assets(source, root / "unpack", {"CFBundleIdentifier": "org.example.app"}, "Example", report)
             self.assertEqual({p.name for p in assets}, {"Example.dylib", "Example.bundle"})
-            self.assertEqual(report["filters"][0]["filter"]["Bundles"], ["org.example.app"])
             self.assertEqual(report["packages"][0]["Package"], "org.example.tweak")
             self.assertEqual(report.get("compatibility_warnings", []), [])
 
-    def test_latest_cercube_checkbox_selects_endpoint(self):
-        with patch.dict(os.environ, {"USE_LATEST_CERCUBE": "true", "TWEAK_URL": "", "TWEAK_PATH": ""}):
-            self.assertEqual(build_ipa.selected_tweak_source(), "https://apt.cercube.com/download/rootful/latest")
-
-    def test_latest_cercube_overrides_custom_link(self):
-        with patch.dict(os.environ, {"USE_LATEST_CERCUBE": "true", "TWEAK_URL": "https://example.com/other.deb"}):
-            self.assertEqual(build_ipa.selected_tweak_source(), build_ipa.CERCUBE_LATEST_URL)
-
-    def test_unchecked_cercube_uses_custom_link(self):
-        with patch.dict(os.environ, {"USE_LATEST_CERCUBE": "false", "TWEAK_URL": "https://example.com/custom.deb"}):
-            self.assertEqual(build_ipa.selected_tweak_source(), "https://example.com/custom.deb")
-
-    def test_invalid_checkbox_value_rejected(self):
-        with patch.dict(os.environ, {"USE_LATEST_CERCUBE": "invalid"}), self.assertRaises(ValueError):
-            build_ipa.selected_tweak_source()
-
-    def test_filter_mismatch_blocks_only_strict_mode(self):
-        with tempfile.TemporaryDirectory() as td, self.assertRaisesRegex(ValueError, "does not match"):
-            root = Path(td)
-            package = root / "generic.deb"
-            make_deb(package, {"Library/Test.dylib": binary(), "Library/Test.plist": plistlib.dumps({"Filter": {"Bundles": ["org.example.target"]}})})
-            build_ipa.package_assets(package, root / "unpack", {"CFBundleIdentifier": "com.example.other"}, "Other",
-                                     {"packages": [], "filters": [], "options": {"validation_mode": "strict"}})
-
 
 class GenericInjectionTests(unittest.TestCase):
-    def run_fixture(self, root, *, mode="report", inject=True):
+    def run_fixture(self, root, *, fault=None):
         app = root / "base" / "Payload" / "Example.app"
         app.mkdir(parents=True)
         info = {"CFBundleExecutable": "Main", "CFBundleIdentifier": "org.example.app",
@@ -293,7 +271,6 @@ class GenericInjectionTests(unittest.TestCase):
             "Library/Tweak.plist": plistlib.dumps({"Filter": {"Bundles": ["org.example.different"]}}),
             "Library/Example.bundle/resource.txt": b"bundle data",
             "Library/Application Support/loose.txt": b"loose data"})
-        (root / "builder.json").write_text('{"extra_tweaks": []}')
         (root / "dist").mkdir()
         (root / "work").mkdir()
         def fake_cyan(args):
@@ -304,46 +281,71 @@ class GenericInjectionTests(unittest.TestCase):
             for asset in args[args.index("-f") + 1:]:
                 dest = output / ("Frameworks" if asset.suffix == ".dylib" else "") / asset.name
                 (shutil.copytree if asset.is_dir() else shutil.copyfile)(asset, dest)
-            if inject:
+            if fault != "missing_load":
                 (output / "Main").write_bytes(binary(kind=2, minimum=0xE0000, dependencies=("@rpath/Tweak.dylib",), rpaths=("@executable_path/Frameworks",)))
+            if fault == "lost_resource":
+                (output / "Example.bundle" / "resource.txt").unlink()
+            elif fault == "lost_extension":
+                (output / "Watch" / "keep.txt").unlink()
+            elif fault == "identity":
+                (output / "Info.plist").write_bytes(plistlib.dumps({**info, "CFBundleIdentifier": "changed"}))
+            elif fault == "lost_slice":
+                (output / "Main").write_bytes(binary(kind=2, subtype=2))
             return ""
-        report = {"inputs": [], "packages": [], "filters": []}
-        env = {"IPA_URL": "https://fixture.invalid/input.ipa", "TWEAK_PATH": "generic.deb", "TWEAK_URL": "",
-               "TWEAK_SHA256": "", "IPA_SHA256": "", "TARGET_IOS": "14.0", "EXPECTED_APP_VERSION": "",
-               "REMOVE_EXTENSIONS": "false", "VALIDATION_MODE": mode, "USE_LATEST_CERCUBE": "false"}
+        report = {"inputs": [], "packages": []}
+        env = {"IPA_URL": "https://fixture.invalid/input.ipa",
+               "TWEAK_URL": "https://fixture.invalid/tweak.deb", "USE_LATEST_CERCUBE": "false"}
+        def fixture_download(url, dest):
+            shutil.copyfile(ipa if url == env["IPA_URL"] else root / "generic.deb", dest)
         with patch.object(build_ipa, "ROOT", root), patch.dict(os.environ, env), patch.object(build_ipa, "command", side_effect=fake_cyan), patch.object(
-                build_ipa, "download", side_effect=lambda url, dest: shutil.copyfile(ipa, dest)), patch.object(build_ipa, "entitlement_snapshot", return_value={}):
+                build_ipa, "download", side_effect=fixture_download), patch.object(build_ipa, "entitlement_snapshot", return_value={}):
             build_ipa.build(root / "work", report)
         return report
 
-    def test_report_mode_packages_generic_tweak_despite_compatibility_findings(self):
+    def test_packages_generic_tweak_with_warnings(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             report = self.run_fixture(root)
             self.assertTrue(report["status"].startswith("injection-verified"))
             warnings = " ".join(report["compatibility_warnings"])
             self.assertIn("does not match", warnings)
-            self.assertIn("unresolved dependency", warnings)
-            self.assertIn("newer than target", warnings)
+            self.assertIn("Unsupported DEB files were skipped", warnings)
             with zipfile.ZipFile(root / "dist" / "Injected-unsigned.ipa") as z:
                 info = plistlib.loads(z.read("Payload/Example.app/Info.plist"))
                 self.assertEqual(info["MinimumOSVersion"], "14.0")
                 self.assertIn("Payload/Example.app/Watch/keep.txt", z.namelist())
                 self.assertEqual(z.read("Payload/Example.app/Example.bundle/resource.txt"), b"bundle data")
-                with zipfile.ZipFile(io.BytesIO(z.read("Payload/Example.app/DebResources/package-0.zip"))) as payload:
-                    self.assertEqual(payload.read("Library/Application Support/loose.txt"), b"loose data")
+                self.assertFalse(any("DebResources" in name for name in z.namelist()))
+            self.assertIn("Library/Application Support/loose.txt", report["skipped_files"])
+            self.assertEqual(report["output"]["sha256"], build_ipa.sha256(root / "dist" / "Injected-unsigned.ipa"))
 
-    def test_missing_injection_still_fails_in_report_mode(self):
-        with tempfile.TemporaryDirectory() as td, self.assertRaisesRegex(ValueError, "runpath|expected load commands"):
-            self.run_fixture(Path(td), inject=False)
+    def test_injection_or_preservation_failures_withhold_output(self):
+        for fault, error in (("missing_load", "runpath|expected load commands"),
+                             ("lost_resource", "Missing/changed"),
+                             ("lost_extension", "Missing/changed"),
+                             ("identity", "Missing/changed"),
+                             ("lost_slice", "architecture slices")):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                with self.assertRaisesRegex(ValueError, error):
+                    self.run_fixture(root, fault=fault)
+                self.assertFalse((root / "dist" / "Injected-unsigned.ipa").exists())
 
-    def test_strict_mode_still_rejects_mismatched_filter(self):
-        with tempfile.TemporaryDirectory() as td, self.assertRaisesRegex(ValueError, "does not match"):
-            self.run_fixture(Path(td), mode="strict")
-
-    def test_no_implicit_cercube_selection(self):
-        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"IPA_URL": "https://fixture.invalid/input.ipa", "TWEAK_PATH": "", "TWEAK_URL": "", "USE_LATEST_CERCUBE": "false"}), self.assertRaisesRegex(ValueError, "Enter a DEB download link or select Use latest Cercube"):
-            build_ipa.build(Path(td), {})
+    def test_failed_build_removes_artifacts_and_writes_diagnostics(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dist = root / "dist"
+            dist.mkdir()
+            for name in ("Injected-unsigned.ipa", "SHA256SUMS.txt"):
+                (dist / name).write_text("stale")
+            def fail(*args):
+                (dist / "Injected-unsigned.ipa").write_text("partial output")
+                raise ValueError("injection failed")
+            with patch.object(build_ipa, "ROOT", root), patch.object(build_ipa.sys, "platform", "darwin"), patch.object(build_ipa, "build", side_effect=fail), patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+                self.assertEqual(build_ipa.main(), 1)
+            self.assertFalse((dist / "Injected-unsigned.ipa").exists())
+            self.assertFalse((dist / "SHA256SUMS.txt").exists())
+            self.assertIn("injection failed", (dist / "build-report.json").read_text())
 
 
 if __name__ == "__main__":

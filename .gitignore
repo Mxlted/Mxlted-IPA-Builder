@@ -6,6 +6,7 @@ __pycache__/
 .venv/
 .ruff_cache/
 *.ipa
+*.deb
 *.p12
 *.mobileprovision
 .DS_Store

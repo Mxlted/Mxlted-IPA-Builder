@@ -1,30 +1,17 @@
 # Mxlted IPA Builder
 
-Add a tweak to an IPA, then sign and install it using your SignTools service.
-
-## Build your IPA
+Inject a DEB tweak into a decrypted IPA, then sign and install it with your existing SignTools service.
 
 1. Open **[Actions → Build injected IPA](https://github.com/Mxlted/Mxlted-IPA-Builder/actions/workflows/build-ipa.yml)** and click **Run workflow**.
-2. Paste your **IPA download link**.
-3. Paste your **DEB download link**, or tick **Use latest Cercube** and leave the DEB link blank.
-4. Click **Run workflow** and wait for it to finish.
-5. Open the finished run and download **SignTools-IPA-…** under **Artifacts**.
-6. Extract the downloaded ZIP, then upload **Injected-unsigned.ipa** to SignTools to sign and install.
+2. Paste your **IPA download link** and **DEB download link**. Use direct HTTPS links that download files without a login.
+3. Optionally check **Use latest Cercube**. This overrides the DEB link and uses [Cercube's latest download](https://apt.cercube.com/download/rootful/latest).
+4. Run the workflow. When it finishes, download **SignTools-IPA-…** under **Artifacts**.
+5. Extract that ZIP and upload **Injected-unsigned.ipa** to SignTools for signing and installation.
 
-The IPA must be decrypted. Both links should download the files directly, without requiring a login or opening a download page.
+A successful build means the libraries and supported resources were injected and verified. It does **not** guarantee that the tweak works with your selected app. No Apple credentials or signing certificates are needed here.
 
-## Using Cercube
+The builder preserves app identity, architecture slices, and extensions. It injects `.dylib` and `.framework` libraries into `Frameworks`, and `.bundle` resources into the app root. Other DEB files are skipped and listed in the report; package scripts and system services are never installed or run. Archive links, unsafe paths, and malformed inputs are rejected.
 
-Tick **Use latest Cercube** to download whichever Cercube version is currently available from [the latest Cercube source](https://apt.cercube.com/download/rootful/latest). You do not need to find a DEB link yourself. When checked, this option ignores anything entered in the DEB link field.
+For failures or compatibility warnings, open the run's logs and **Build-report-…** artifact. The report includes input/output hashes, skipped files, and binary metadata. Dependency resolution, OS support, signing, and device behavior require separate testing.
 
-If that download address ever changes, replace `CERCUBE_LATEST_URL` near the top of `scripts/build_ipa.py` and update the link here. A comment in the script marks the exact place.
-
-## What to expect
-
-The builder checks that the tweak was injected and creates an IPA for signing. Whether the tweak works with your chosen app is a separate matter; app-specific fixes can be added later.
-
-If a run fails, open its failed step to see the error. The **Build-report-…** artifact contains extra details. A successful run may also report compatibility warnings without preventing the download.
-
-The workflow works with general tweak packages. Your Apple account and certificate stay in SignTools.
-
-[Technical details and advanced settings](docs/ADVANCED.md) · [Research notes](docs/RESEARCH.md)
+For maintainers: the Cercube endpoint is marked near the top of `scripts/build_ipa.py`; replace it there and update the link above if it moves. Cyan is pinned in `requirements-build.txt`. Run `python -m unittest discover -s tests -v` for regression tests. **Validate builder** also runs `python tests/smoke_macos.py` with the pinned injector on macOS. Third-party components retain their own licenses.

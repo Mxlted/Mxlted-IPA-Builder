@@ -35,8 +35,6 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check -r requirements-build.txt
           cyan --version
-      - name: Test validation helpers
-        run: python -m unittest discover -s tests -v
       - name: Download, inject, and validate
         env:
           IPA_URL: ${{ inputs.ipa_url }}
@@ -58,8 +56,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Build-report-${{ github.run_number }}
-          path: |
-            dist/build-report.json
-            dist/build-report.md
+          path: dist/build-report.json
           if-no-files-found: warn
           retention-days: 7

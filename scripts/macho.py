@@ -18,13 +18,6 @@ def version(n):
     return f"{n >> 16}.{(n >> 8) & 255}.{n & 255}"
 
 
-def version_tuple(value):
-    parts = str(value).split(".")
-    if not 1 <= len(parts) <= 3 or not all(x.isdigit() for x in parts):
-        raise ValueError(f"Invalid OS version: {value}")
-    return tuple(map(int, parts)) + (0,) * (3 - len(parts))
-
-
 def inspect_bytes(data):
     if bytes(data[:4]) not in MAGICS:
         raise InvalidBinary("Not a Mach-O binary")
@@ -126,85 +119,3 @@ def arm64(slices, label):
     if matches[0]["platform"] not in (None, 2):
         raise InvalidBinary(f"{label}: not an iOS device binary")
     return matches[0]
-
-
-def system_library(name):
-    # Do not bless jailbreak libraries merely because they live under /usr/lib.
-    if name.startswith("/System/Library/"):
-        return True
-    if name.startswith(("/usr/lib/swift/libswift", "/usr/lib/system/libsystem_")):
-        return True
-    return name in {"/usr/lib/" + leaf for leaf in (
-        "libobjc.A.dylib", "libSystem.B.dylib", "libc++.1.dylib", "libc++abi.dylib",
-        "libz.1.dylib", "libz.dylib", "libsqlite3.dylib", "libsqlite3.0.dylib",
-        "libcompression.dylib", "libxml2.2.dylib", "libxml2.dylib", "libicucore.A.dylib",
-        "libiconv.2.dylib", "libiconv.dylib", "libbz2.1.0.dylib", "libbz2.dylib",
-        "libresolv.9.dylib", "libresolv.dylib", "libcurl.4.dylib", "libcurl.dylib",
-        "libxslt.1.dylib", "libexslt.0.dylib", "libstdc++.6.dylib", "libstdc++.dylib",
-        "libncurses.5.4.dylib", "libncurses.dylib", "libnetwork.dylib", "libarchive.2.dylib",
-        "libMobileGestalt.dylib", "libIOReport.dylib", "libAXSafeCategoryBundle.dylib",
-    )}
-
-
-def audit_dependencies(app, main, inventory):
-    """Resolve static dependencies with each executable's runpath stack.
-
-    System images reside in the device's dyld cache and cannot be verified here.
-    Missing weak non-system dependencies fail too: tweak code may call them.
-    """
-    app, main = Path(app).resolve(), Path(main).resolve()
-    images = {p.resolve(): arm64(s, str(p.relative_to(app))) for p, s in inventory}
-    if main not in images:
-        raise InvalidBinary("Missing main executable")
-    visited = set()
-    def expand(value, loader, executable):
-        for token, base in (("@loader_path", loader.parent), ("@executable_path", executable.parent)):
-            if value == token or value.startswith(token + "/"):
-                candidate = (base / value[len(token):].lstrip("/")).resolve()
-                if not candidate.is_relative_to(app):
-                    raise InvalidBinary("Library path escapes the app")
-                return candidate
-        return None
-    def walk(loader, executable, inherited, chain):
-        if loader in chain:
-            return
-        info = images[loader]
-        local = []
-        for rp in info["rpaths"]:
-            expanded = expand(rp, loader, executable)
-            if expanded is not None:
-                local.append(expanded)
-            elif rp in ("/usr/lib/swift", "/usr/lib", "/System/Library/Frameworks", "/System/Library/PrivateFrameworks"):
-                local.append(Path(rp))
-        paths = tuple(dict.fromkeys(local + list(inherited)))
-        state = (loader, executable, paths)
-        if state in visited:
-            return
-        visited.add(state)
-        for dep in info["dependencies"]:
-            name = dep["path"]
-            if system_library(name):
-                continue
-            if name.startswith("@rpath/"):
-                if any(system_library((rp / name[7:]).as_posix()) for rp in paths):
-                    continue
-                candidates = [(rp / name[7:]).resolve() for rp in paths]
-            else:
-                item = expand(name, loader, executable)
-                candidates = [item] if item is not None else []
-            resolved = next((p for p in candidates if p in images), None)
-            if resolved is None:
-                raise InvalidBinary(f"{loader.relative_to(app)}: unresolved dependency {name}. "
-                                    "Provide its jailed-compatible dependency package or use another tweak build.")
-            walk(resolved, executable, paths, chain | {loader})
-    walk(main, main, (), set())
-    for path, info in images.items():
-        if info["kind"] == 2 and path != main:
-            walk(path, path, (), set())
-    # Also check bundled libraries only opened through dlopen; the static scan
-    # cannot prove that runtime dlopen strings or symbols will work.
-    reached = {state[0] for state in visited}
-    inherited = tuple(filter(None, (expand(p, main, main) for p in images[main]["rpaths"])))
-    for path in images.keys() - reached:
-        walk(path, main, inherited, set())
-    return len(images)

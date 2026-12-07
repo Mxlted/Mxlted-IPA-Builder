@@ -3,7 +3,8 @@ import bz2
 import gzip
 import io
 import lzma
-from pathlib import Path, PurePosixPath
+import os
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
 import stat
 import tarfile
@@ -19,6 +20,11 @@ def member_path(name):
     p = PurePosixPath(name)
     if p.is_absolute() or ".." in p.parts:
         raise ValueError("Archive path traversal rejected")
+    if os.name == "nt" and any(
+        part.endswith((" ", ".")) or PureWindowsPath(part).is_reserved()
+        or any(c in '<>"|?*' for c in part) for part in p.parts
+    ):
+        raise ValueError("Archive member cannot be represented on Windows")
     return p
 
 
@@ -101,8 +107,9 @@ def tar_stream(name, data):
     raise ValueError(f"Unsupported deb compression: {name}")
 
 
-def extract_tar(name, data, dest):
+def extract_tar(name, data, dest, *, skip_app_bundles=False):
     seen, total, count = set(), 0, 0
+    skipped = []
     with tar_stream(name, data) as raw, tarfile.open(fileobj=raw, mode="r|") as tar:
         for item in tar:
             count += 1
@@ -114,6 +121,10 @@ def extract_tar(name, data, dest):
                 raise ValueError("Expanded deb is too large")
             if not (item.isdir() or item.isfile()):
                 raise ValueError("Deb symlinks/hardlinks/special files are unsupported")
+            if skip_app_bundles and any(part.casefold().endswith((".app", ".appex")) for part in p.parts):
+                if item.isfile():
+                    skipped.append(p.as_posix())
+                continue
             out = dest.joinpath(*p.parts)
             if item.isdir():
                 out.mkdir(parents=True, exist_ok=True)
@@ -122,6 +133,7 @@ def extract_tar(name, data, dest):
                 with tar.extractfile(item) as src, out.open("wb") as dst:
                     shutil.copyfileobj(src, dst)
                 out.chmod(0o755 if item.mode & 0o111 else 0o644)
+    return skipped
 
 
 def extract_deb(source, dest):
@@ -132,10 +144,10 @@ def extract_deb(source, dest):
         keys = [n for n in members if n == kind + ".tar" or n.startswith(kind + ".tar.")]
         if len(keys) != 1:
             raise ValueError(f"Deb needs exactly one {kind} archive")
-        extract_tar(keys[0], members[keys[0]], dest / kind)
+        skipped = extract_tar(keys[0], members[keys[0]], dest / kind, skip_app_bundles=kind == "data")
     fields = {}
-    for line in (dest / "control" / "control").read_text().splitlines():
+    for line in (dest / "control" / "control").read_text(encoding="utf-8").splitlines():
         if ":" in line and not line.startswith((" ", "\t")):
             key, value = line.split(":", 1)
             fields[key] = value.strip()
-    return fields
+    return fields, skipped

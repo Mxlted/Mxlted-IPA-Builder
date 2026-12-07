@@ -15,9 +15,10 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import archives
 import build_ipa
+from ipa_plan import package_assets
 from macho import ARM64, InvalidBinary, arm64, inspect_bytes
 
-def make_deb(path, files):
+def make_deb(path, files, package="org.example.tweak"):
     def tar_bytes(entries):
         stream = io.BytesIO()
         with tarfile.open(fileobj=stream, mode="w:gz") as tar:
@@ -28,7 +29,7 @@ def make_deb(path, files):
                 tar.addfile(item, io.BytesIO(data))
         return stream.getvalue()
     members = {"debian-binary": b"2.0\n",
-               "control.tar.gz": tar_bytes({"control": b"Package: org.example.tweak\nVersion: 1.0\n"}),
+               "control.tar.gz": tar_bytes({"control": f"Package: {package}\nVersion: 1.0\n".encode()}),
                "data.tar.gz": tar_bytes(files)}
     with path.open("wb") as f:
         f.write(b"!<arch>\n")
@@ -44,7 +45,7 @@ def string_command(command, value):
     return struct.pack("<III", command, size, head) + bytes(head - 12) + text + bytes(size - head - len(text))
 
 
-def binary(*, dependencies=(), rpaths=(), encrypted=False, subtype=0, kind=6, minimum=0xF0000, platform=2):
+def binary(*, dependencies=(), rpaths=(), encrypted=False, subtype=0, kind=6, minimum=0xF0000, platform=2, cpu=ARM64):
     commands = [struct.pack("<6I", 0x32, 24, platform, minimum, minimum, 0)]
     commands += [string_command(0xC, d) for d in dependencies]
     commands += [string_command(0x8000001C, r) for r in rpaths]
@@ -52,7 +53,7 @@ def binary(*, dependencies=(), rpaths=(), encrypted=False, subtype=0, kind=6, mi
         commands.append(struct.pack("<6I", 0x2C, 24, 0, 0, 1, 0))
     commands = b"".join(commands)
     count = 1 + len(dependencies) + len(rpaths) + int(encrypted)
-    return struct.pack("<8I", 0xFEEDFACF, ARM64, subtype, kind, count, len(commands), 0, 0) + commands
+    return struct.pack("<8I", 0xFEEDFACF, cpu, subtype, kind, count, len(commands), 0, 0) + commands
 
 
 class MachOTests(unittest.TestCase):
@@ -193,12 +194,12 @@ class InputAndPackageTests(unittest.TestCase):
                 make_deb(root / "input.deb", files)
                 report = {"packages": []}
                 if library:
-                    assets = build_ipa.package_assets(root / "input.deb", root / "unpack", {}, "Main", report)
+                    assets = package_assets(root / "input.deb", root / "unpack", {}, "Main", report)
                     self.assertEqual(len(assets), 1)
                     self.assertIn("optional tweak filter", report["compatibility_warnings"][0])
                 else:
                     with self.assertRaisesRegex(ValueError, "no injectable"):
-                        build_ipa.package_assets(root / "input.deb", root / "unpack", {}, "Main", report)
+                        package_assets(root / "input.deb", root / "unpack", {}, "Main", report)
 
     def test_input_selection(self):
         custom = "https://example.com/custom.deb"
@@ -253,7 +254,7 @@ class InputAndPackageTests(unittest.TestCase):
                               "Library/Example.plist": plistlib.dumps({"Filter": {"Bundles": ["org.example.app"]}}),
                               "Library/Example.bundle/resource.txt": b"resource"})
             report = {"packages": []}
-            assets = build_ipa.package_assets(source, root / "unpack", {"CFBundleIdentifier": "org.example.app"}, "Example", report)
+            assets = package_assets(source, root / "unpack", {"CFBundleIdentifier": "org.example.app"}, "Example", report)
             self.assertEqual({p.name for p in assets}, {"Example.dylib", "Example.bundle"})
             self.assertEqual(report["packages"][0]["Package"], "org.example.tweak")
             self.assertEqual(report.get("compatibility_warnings", []), [])

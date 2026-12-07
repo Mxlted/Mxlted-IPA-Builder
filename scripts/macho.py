@@ -7,6 +7,10 @@ MAGICS = {bytes.fromhex(x) for x in (
     "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
 )}
 ARM64 = 0x100000C
+ARM64_32 = 0x200000C
+ARMV7K = (12, 12)
+IOS = 2
+WATCHOS = 4
 LOADS = {0xC, 0x80000018, 0x8000001F, 0x80000023, 0x20}
 
 
@@ -116,6 +120,16 @@ def arm64(slices, label):
         raise InvalidBinary(f"{label}: requires one ordinary arm64 slice (arm64e alone is unsupported)")
     if any(s["encrypted"] for s in slices):
         raise InvalidBinary(f"{label}: encrypted Mach-O; supply a decrypted IPA, not an App Store download")
-    if matches[0]["platform"] not in (None, 2):
+    if matches[0]["platform"] not in (None, IOS):
         raise InvalidBinary(f"{label}: not an iOS device binary")
     return matches[0]
+
+
+def check_watch_device(slices, label):
+    if any(s["encrypted"] for s in slices):
+        raise InvalidBinary(f"{label}: encrypted watchOS binary")
+    for s in slices:
+        device_cpu = s["cpu"] in (ARM64_32, ARM64) or (s["cpu"], s["subtype"]) == ARMV7K
+        if device_cpu and s["platform"] in (None, WATCHOS):
+            return
+    raise InvalidBinary(f"{label}: missing a watchOS device slice")

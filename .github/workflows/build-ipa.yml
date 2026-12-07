@@ -4,20 +4,32 @@ on:
   workflow_dispatch:
     inputs:
       ipa_url:
-        description: 'IPA download link'
+        description: 'Public IPA URL (blank uses the IPA_DOWNLOAD_URL secret)'
         type: string
-        required: true
+        required: false
       deb_url:
-        description: 'DEB download link (leave blank if using latest Cercube)'
+        description: 'Public primary DEB URL (blank uses the DEB_DOWNLOAD_URL secret)'
+        type: string
+        required: false
+      extra_deb_urls:
+        description: 'Additional public DEB URLs in order, space-separated (blank uses EXTRA_DEB_DOWNLOAD_URLS secret)'
         type: string
         required: false
       use_latest_cercube:
         # The latest Cercube download URL is maintained in scripts/build_ipa.py.
-        description: 'Use latest Cercube (ignores the DEB link above)'
+        description: 'Use latest Cercube as the primary DEB'
         type: boolean
         default: false
       ipa_name:
         description: 'Output IPA filename (optional; default: Injected-unsigned.ipa)'
+        type: string
+        required: false
+      ipa_sha256:
+        description: 'Expected SHA-256 of the IPA (optional)'
+        type: string
+        required: false
+      deb_sha256:
+        description: 'Expected DEB SHA-256 values, primary first, space-separated (use - to skip a package)'
         type: string
         required: false
 
@@ -42,8 +54,12 @@ jobs:
       - name: Download, inject, and validate
         id: inject
         env:
-          IPA_URL: ${{ inputs.ipa_url }}
-          TWEAK_URL: ${{ inputs.deb_url }}
+          IPA_BUILDER_EVENT_PATH: ${{ github.event_path }}
+          IPA_URL: ${{ secrets.IPA_DOWNLOAD_URL }}
+          TWEAK_URL: ${{ secrets.DEB_DOWNLOAD_URL }}
+          EXTRA_DEB_URLS: ${{ secrets.EXTRA_DEB_DOWNLOAD_URLS }}
+          IPA_SHA256: ${{ inputs.ipa_sha256 }}
+          DEB_SHA256: ${{ inputs.deb_sha256 }}
           USE_LATEST_CERCUBE: ${{ inputs.use_latest_cercube }}
           IPA_NAME: ${{ inputs.ipa_name }}
         run: python scripts/build_ipa.py

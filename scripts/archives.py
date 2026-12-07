@@ -140,11 +140,12 @@ def extract_deb(source, dest):
     members = dict(ar_members(source))
     if members.get("debian-binary", b"").strip() != b"2.0":
         raise ValueError("Unsupported Debian package format")
+    skipped = []
     for kind in ("control", "data"):
         keys = [n for n in members if n == kind + ".tar" or n.startswith(kind + ".tar.")]
         if len(keys) != 1:
             raise ValueError(f"Deb needs exactly one {kind} archive")
-        skipped = extract_tar(keys[0], members[keys[0]], dest / kind, skip_app_bundles=kind == "data")
+        skipped.extend(extract_tar(keys[0], members[keys[0]], dest / kind, skip_app_bundles=kind == "data"))
     fields = {}
     for line in (dest / "control" / "control").read_text(encoding="utf-8").splitlines():
         if ":" in line and not line.startswith((" ", "\t")):

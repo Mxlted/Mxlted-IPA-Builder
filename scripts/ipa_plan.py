@@ -11,6 +11,30 @@ from archives import extract_deb, extract_ipa
 from macho import ARM64, IOS, WATCHOS, MAGICS, InvalidBinary, arm64, binaries, check_watch_device, inspect_file
 
 
+# Keep aligned with Executable.common in the pinned Cyan and its Orion dependency.
+# Only standalone dylibs trigger Cyan's bundled framework copies.
+CYAN_SUPPORT = {
+    "substrate.": "CydiaSubstrate.framework",
+    "orion.": "Orion.framework",
+    "cephei.": "Cephei.framework",
+    "cepheiui.": "CepheiUI.framework",
+    "cepheiprefs.": "CepheiPrefs.framework",
+}
+
+
+def cyan_frameworks(slices):
+    needed = set()
+    for image in slices:
+        for dependency in image["dependencies"]:
+            path = dependency["path"]
+            if path.startswith(("/Library/", "/usr/lib/", "@")):
+                name = path.split()[0].lower()
+                needed.update(framework for token, framework in CYAN_SUPPORT.items() if token in name)
+    if "Orion.framework" in needed:
+        needed.add("CydiaSubstrate.framework")
+    return sorted(needed)
+
+
 def sha256(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -218,6 +242,10 @@ def inspect_asset(plan, asset, destination, minimum_ios, report):
             if any(s["kind"] != 6 for s in slices):
                 raise ValueError(f"{path.name}: injected library must be MH_DYLIB")
             plan.loads.append("@rpath/" + relative.removeprefix("Frameworks/"))
+            if asset.suffix == ".dylib":
+                for framework in cyan_frameworks(slices):
+                    target = "Frameworks/" + framework
+                    report["possible_cyan_frameworks"].setdefault(target, []).append(relative)
         plan.code_slices[relative] = slice_ids(slices)
         check_compatibility(relative, slices, report)
         for version in ios_minimums(slices):
@@ -243,6 +271,7 @@ def prepare_plan(ipa, packages, work, report):
     if not version_tuple(minimum):
         minimum = next(iter(ios_minimums(slices)), None)
     report["app_minimum_ios"] = minimum
+    report["possible_cyan_frameworks"] = {}
     plan = BuildPlan(app, main)
     plan.code_slices[main.name] = slice_ids(slices)
     owners = {}
@@ -271,4 +300,9 @@ def prepare_plan(ipa, packages, work, report):
             plan.assets.append(asset)
     if not plan.loads:
         raise ValueError("Selected DEBs contain no injectable dylib/framework")
+    for destination, sources in report["possible_cyan_frameworks"].items():
+        key = asset_key(Path(destination).name)
+        owner = owners.get(key) or ("the base IPA" if key in existing_libraries else None)
+        if owner:
+            raise ValueError(f"{destination} from {owner} conflicts with a Cyan support framework for {', '.join(sources)}")
     return plan

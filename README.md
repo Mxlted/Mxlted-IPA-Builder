@@ -19,7 +19,7 @@ python -m pip install -r requirements-preview.txt
 python scripts/preview_ipa.py --ipa "My App.ipa" --deb Tweak.deb --deb Helper.deb
 ```
 
-The preview shows the destination of each payload, skipped files, and minimum iOS differences. It reads local files in a temporary directory. Add `--json` for the full report and input hashes. To check previously recorded hashes, pass `--ipa-sha256 HASH` and repeat `--deb-sha256 HASH` in DEB order. Use `-` to skip an earlier DEB.
+The preview shows the destination of each payload, skipped files, minimum iOS differences, and support frameworks Cyan may add. It reads local files in a temporary directory. Add `--json` for the full report and input hashes. To check previously recorded hashes, pass `--ipa-sha256 HASH` and repeat `--deb-sha256 HASH` in DEB order. Use `-` to skip an earlier DEB.
 
 ## GitHub Actions inputs
 

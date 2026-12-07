@@ -20,7 +20,7 @@ from macho import inspect_file
 
 ROOT = Path(__file__).resolve().parents[1]
 # Used by the "Use latest Cercube" checkbox. If the download endpoint moves,
-# replace this URL and update the Cercube source link in README.md.
+# replace this URL here.
 CERCUBE_LATEST_URL = "https://apt.cercube.com/download/rootful/latest"
 MAX_DOWNLOAD = 2 * 1024**3
 
@@ -180,6 +180,7 @@ def build(work, report):
     verify_files(result_app, original_files)
     verify_files(result_app, plan.resource_hashes)
     report["injected_load_commands"] = plan.loads
+    report["added_cyan_frameworks"] = [name for name in report["possible_cyan_frameworks"] if (result_app / name).is_dir()]
     report["verified_resource_files"] = len(plan.resource_hashes)
 
     # Preserve existing entitlement blobs for the signing tool to inspect/reconcile.
@@ -238,7 +239,7 @@ def main():
         # Avoid mistaking a previous local run's IPA for a failed run's output.
         output.unlink(missing_ok=True)
         if sys.platform != "darwin":
-            raise ValueError("Building requires macOS; run the GitHub workflow. Unit tests also run on Windows/Linux.")
+            raise ValueError("Building requires macOS. Use the GitHub workflow or run scripts/preview_ipa.py for a local preview.")
         with tempfile.TemporaryDirectory(prefix="ipa-builder-") as folder:
             build(Path(folder), report)
         if os.getenv("GITHUB_OUTPUT"):

@@ -126,6 +126,25 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("already exists in IPA", report["error"])
 
+    def test_preview_accounts_for_support_frameworks_cyan_may_copy(self):
+        make_deb(self.package, {"Library/Tweak.dylib": binary(dependencies=("@rpath/Orion.framework/Orion",))})
+        code, report = self.preview()
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["possible_cyan_frameworks"], {
+            "Frameworks/Orion.framework": ["Frameworks/Tweak.dylib"],
+            "Frameworks/CydiaSubstrate.framework": ["Frameworks/Tweak.dylib"]})
+        make_deb(self.helper, {"Library/Orion.framework/Orion": binary(),
+                               "Library/Orion.framework/Info.plist": plistlib.dumps({"CFBundleExecutable": "Orion"})},
+                 package="org.example.helper")
+        code, report = self.preview()
+        self.assertEqual(code, 1)
+        self.assertIn("org.example.helper", report["error"])
+        self.assertIn("Cyan support framework", report["error"])
+        self.make_ipa(extra={"Frameworks/CydiaSubstrate.framework/CydiaSubstrate": binary()})
+        code, report = self.preview(packages=[self.package])
+        self.assertEqual(code, 1)
+        self.assertIn("from the base IPA", report["error"])
+
     def test_bad_checksums_are_rejected_before_unpacking(self):
         self.helper.write_bytes(b"changed download")
         code, report = self.preview("--deb-sha256", "-", "--deb-sha256", "0" * 64)

@@ -23,6 +23,8 @@ def print_preview(report):
             print(f"  {asset['source']} -> {asset['destination']}{detail}")
         for path in package["skipped_files"]:
             print(f"  Skipped: {path}")
+    for destination, sources in report.get("possible_cyan_frameworks", {}).items():
+        print(f"Cyan may add {destination} for {', '.join(sources)}")
     for warning in report.get("compatibility_warnings", []):
         print(f"Warning: {warning}")
     if "error" in report:

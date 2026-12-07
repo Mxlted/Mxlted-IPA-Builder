@@ -63,9 +63,13 @@ def main():
         framework = root / "Helper"
         compile_binary(framework, "int example_helper(void) { return 7; }\n",
                        "-dynamiclib", "-Wl,-install_name,@rpath/Helper.framework/Helper")
+        support_stub = root / "libsubstrate.dylib"
+        compile_binary(support_stub, "int fixture_stub(void) { return 0; }\n",
+                       "-dynamiclib", "-Wl,-install_name,@rpath/libsubstrate.dylib")
         library = root / "Example.dylib"
         compile_binary(library, "extern int example_helper(void); int example_tweak(void) { return example_helper(); }\n",
-                       "-dynamiclib", "-Wl,-install_name,@rpath/Example.dylib", framework)
+                       "-dynamiclib", "-Wl,-install_name,@rpath/Example.dylib", framework,
+                       "-Wl,-needed_library," + str(support_stub))
         package = root / "Example.deb"
         make_deb(package, {"Library/Example.dylib": library.read_bytes(),
                            "Library/Example.plist": b'<?xml version="1.0"?><plist><dict></plist>',
@@ -102,6 +106,9 @@ def main():
         assert set(report["injected_load_commands"]) == {"@rpath/Example.dylib", "@rpath/Helper.framework/Helper"}
         assert report["injected_load_commands"] == preview_report["planned_load_commands"]
         assert report["packages"] == preview_report["packages"]
+        substrate = "Frameworks/CydiaSubstrate.framework"
+        assert preview_report["possible_cyan_frameworks"] == {substrate: ["Frameworks/Example.dylib"]}
+        assert report["added_cyan_frameworks"] == [substrate]
         assert all(row["checksum_matches"] for row in report["inputs"])
         assert any("optional tweak filter" in warning for warning in report["compatibility_warnings"])
         assert not any("Watch/" in warning for warning in report["compatibility_warnings"])
@@ -114,6 +121,7 @@ def main():
         assert (root / "step-output").read_text().strip() == "ipa_path=dist/Custom Fixture.ipa"
         assert (root / "dist" / "SHA256SUMS.txt").read_text().strip().endswith("  Custom Fixture.ipa")
         with zipfile.ZipFile(root / "dist" / "Custom Fixture.ipa") as z:
+            assert "Payload/Fixture.app/" + substrate + "/CydiaSubstrate" in z.namelist()
             assert z.read("Payload/Fixture.app/Example.bundle/resource.txt") == b"smoke test resource"
             assert z.read("Payload/Fixture.app/PlugIns/Example.appex/Fixture") == (extension / "Fixture").read_bytes()
             assert z.read("Payload/Fixture.app/Watch/Companion.app/Companion") == (watch / "Companion").read_bytes()
